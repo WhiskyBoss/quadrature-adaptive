@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>自適應積分 Adaptive Quadrature — Gauss–Kronrod</title>
+<style>
+:root{--bg:#0d1220;--card:#161e33;--card2:#1c2742;--ink:#eef2ff;--mut:#9fb0d0;--acc:#ffb454;--acc2:#4fd1c5;--bad:#ff7a7a;--ok:#7ee2a0;--line:#2b3a5f}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:radial-gradient(900px 500px at 80% -10%,#26356b,var(--bg));color:var(--ink);line-height:1.55}
+.wrap{max-width:1080px;margin:0 auto;padding:16px 14px 48px}
+header{padding:22px 4px 8px}.kicker{color:var(--acc);letter-spacing:.18em;font-size:.78rem;font-weight:700}
+h1{margin:.2em 0;font-size:clamp(1.7rem,6vw,2.7rem);line-height:1.15}h2{font-size:1.15rem;margin:.2em 0 .6em}
+.sub{color:var(--mut);max-width:72ch}.grid{display:grid;gap:14px}@media(min-width:860px){.grid2{grid-template-columns:340px 1fr}.grid3{grid-template-columns:repeat(3,1fr)}}
+.card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);border-radius:16px;padding:16px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+label{display:block;font-size:.88rem;color:var(--mut);margin:12px 0 4px}
+select,input[type=number]{width:100%;padding:11px;border-radius:10px;border:1px solid var(--line);background:#0f1730;color:var(--ink);font-size:1rem}
+input[type=range]{width:100%;accent-color:var(--acc)}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+button{cursor:pointer;border:0;border-radius:12px;padding:13px 16px;font-size:1rem;font-weight:800;background:var(--acc);color:#241600;width:100%;margin-top:16px}
+button:active{transform:translateY(1px)}button.ghost{background:#243258;color:var(--ink);font-weight:700}
+.big{font-size:clamp(1.35rem,5vw,2rem);font-weight:900;word-break:break-all;color:var(--acc2)}
+.stats{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:12px}@media(min-width:640px){.stats{grid-template-columns:repeat(4,1fr)}}
+.stat{background:#0f1730;border:1px solid var(--line);border-radius:12px;padding:10px}.stat b{display:block;font-size:1.05rem;word-break:break-all}.stat span{color:var(--mut);font-size:.8rem}
+canvas{width:100%;height:auto;display:block;background:#0a0f1e;border:1px solid var(--line);border-radius:12px}
+.note{color:var(--mut);font-size:.92rem}.warn{border-left:4px solid var(--acc);padding:8px 12px;background:rgba(255,180,84,.08);border-radius:8px}
+.ok{color:var(--ok)}.bad{color:var(--bad)}code{background:#0f1730;padding:1px 6px;border-radius:6px}
+.tree{font-family:ui-monospace,monospace;font-size:.78rem;max-height:340px;overflow:auto;white-space:pre;background:#0a0f1e;border:1px solid var(--line);border-radius:12px;padding:12px}
+table{width:100%;border-collapse:collapse;font-size:.88rem}th,td{padding:7px 6px;border-bottom:1px solid var(--line);text-align:right}th:first-child,td:first-child{text-align:left}th{color:var(--mut)}
+footer{color:var(--mut);font-size:.85rem;margin-top:22px}.pill{display:inline-block;padding:2px 10px;border-radius:999px;background:#243258;font-size:.8rem;margin:2px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+<div class="kicker">NUMERICAL INTEGRATION · G7–K15</div>
+<h1>自適應積分 Adaptive Quadrature</h1>
+<p class="sub">用 7 點 Gauss 與 15 點 Kronrod 規則在同一組節點上互相校驗：兩者差距就是局部誤差估計。哪個子區間誤差最大，就優先切哪個——尖峰、端點奇異與高頻振盪會自動吸引更多細分。</p>
+</header>
+
+<div class="grid grid2">
+<section class="card" aria-label="控制面板">
+<h2>被積函數與容差</h2>
+<label for="preset">函數（預設含已知精確值）</label>
+<select id="preset"></select>
+<p class="note" id="presetNote"></p>
+<div class="row">
+<div><label for="a">下限 a</label><input type="number" id="a" step="any" value="0"></div>
+<div><label for="b">上限 b</label><input type="number" id="b" step="any" value="1"></div>
+</div>
+<label for="tol">容差 tol（絕對＋相對）</label>
+<select id="tol">
+<option value="1e-4">10⁻⁴（粗）</option>
+<option value="1e-6">10⁻⁶</option>
+<option value="1e-8">10⁻⁸</option>
+<option value="1e-10" selected>10⁻¹⁰</option>
+<option value="1e-12">10⁻¹²（嚴苛）</option>
+</select>
+<label for="maxInt">最多子區間：<span id="maxIntVal">200</span></label>
+<input type="range" id="maxInt" min="1" max="600" step="1" value="200">
+<button id="run">▶ 執行自適應積分</button>
+<button id="demoSing" class="ghost">示範：端點奇異 1/√x</button>
+<p class="note warn">誠實標示：誤差欄是 <b>|K15 − G7| 的估計</b>，不是嚴格誤差上界。病態函數可能「騙過」節點（例如在節點間藏尖峰），估計會過度樂觀；請同時看與精確值的真誤差（若有）。</p>
+</section>
+
+<section class="card" aria-label="結果">
+<h2>結果 ∫<sub>a</sub><sup>b</sup> f(x) dx ≈</h2>
+<div class="big" id="result">—</div>
+<div class="stats">
+<div class="stat"><span>誤差估計 Σ|K−G|</span><b id="errEst">—</b></div>
+<div class="stat"><span>精確值（若已知）</span><b id="exact">—</b></div>
+<div class="stat"><span>真誤差 |近似−精確|</span><b id="trueErr">—</b></div>
+<div class="stat"><span>狀態</span><b id="status">—</b></div>
+<div class="stat"><span>子區間數</span><b id="nInt">—</b></div>
+<div class="stat"><span>函數求值次數</span><b id="nEval">—</b></div>
+<div class="stat"><span>最深細分層數</span><b id="depth">—</b></div>
+<div class="stat"><span>同求值預算 Simpson 真誤差</span><b id="simpErr">—</b></div>
+</div>
+<p class="note" id="verdict"></p>
+<canvas id="plot" width="720" height="340" aria-label="函數圖與子區間分布"></canvas>
+<p class="note">上：f(x)（奇異點附近自動截斷顯示）。下：每個子區間一格，顏色越紅＝局部誤差估計越大（log 尺度）；格子越密處就是演算法「花力氣」的地方。</p>
+</section>
+</div>
+
+<div class="grid grid2" style="margin-top:14px">
+<section class="card">
+<h2>遞迴細分樹（節錄）</h2>
+<p class="note">每次切分把誤差最大的區間一分為二。樹太長時只顯示前 120 個節點。</p>
+<div class="tree" id="tree">尚未執行</div>
+</section>
+<section class="card">
+<h2>誤差最大的子區間 Top 8</h2>
+<table><thead><tr><th>區間</th><th>寬度</th><th>局部積分</th><th>誤差估計</th></tr></thead><tbody id="topBody"></tbody></table>
+<h2 style="margin-top:18px">為什麼端點奇異還能算？</h2>
+<p class="note">Gauss–Kronrod 節點全部落在區間<b>內部</b>，永遠不碰端點，所以 1/√x 在 x=0 爆炸也沒關係——但導數奇異仍讓誤差集中在左端，細分會在那裡堆積成幾何級數般的小區間。試試上面的示範按鈕，看子區間如何貼向 0。</p>
+<p><span class="pill">K15 精確至 23 次多項式</span><span class="pill">每區間 15 次求值</span><span class="pill">全域優先佇列切分</span></p>
+</section>
+</div>
+
+<section class="card" style="margin-top:14px">
+<h2>方法速記</h2>
+<p class="note">在每個子區間 [α,β] 上，以 QUADPACK 的 QK15 節點／權重同時算出 G7 與 K15；取 K15 為局部值、|K15−G7| 為局部誤差估計。全域策略（類似 QUADPACK 的 QAGS/QAG 思路）：反覆切分目前誤差最大的區間，直到總估計 ≤ tol·max(1,|I|) 或用完子區間預算。振盪函數需要每個波長至少幾個子區間，否則取樣會混疊（aliasing）——把 tol 調粗、看真誤差是否被估計騙過。</p>
+</section>
+
+<footer>免責聲明：本網站為非營利教育用途，示範數值積分演算法；誤差估計非保證上界，重要計算請以專業函式庫（如 QUADPACK／SciPy quad）交叉驗證。</footer>
+</div>
+
+<script>
+"use strict";
+/* QUADPACK QK15 nodes/weights on [-1,1], positive half (standard published constants). */
+var XGK=[0.9914553711208126,0.9491079123427585,0.8648644233597691,0.7415311855993944,0.5860872354676911,0.4058451513773972,0.2077849550078985,0];
+var WGK=[0.02293532201052922,0.06309209262997855,0.1047900103222502,0.1406532597155259,0.1690047266392679,0.1903505780647854,0.2044329400752989,0.2094821410847278];
+/* Gauss-7 weights at XGK indices 1,3,5,7 */
+var WG={1:0.1294849661688697,3:0.2797053914892766,5:0.3818300505051189,7:0.4179591836734694};
+
+var PRESETS=[
+{id:"exp",label:"eˣ　[0,1]",a:0,b:1,note:"平滑函數：一個區間通常就夠，細分幾乎不發生。",f:function(x){return Math.exp(x);},exact:function(a,b){return Math.exp(b)-Math.exp(a);}},
+{id:"sin",label:"sin x　[0,π]",a:0,b:Math.PI,note:"平滑週期函數，精確值 2。",f:function(x){return Math.sin(x);},exact:function(a,b){return Math.cos(a)-Math.cos(b);}},
+{id:"invsqrt",label:"1/√x　端點奇異 [0,1]",a:0,b:1,note:"x=0 處函數爆炸（可積奇異）。節點不碰端點，但細分會在左端堆積。精確值 2。",f:function(x){return 1/Math.sqrt(x);},exact:function(a,b){return (a>=0&&b>=0)?2*(Math.sqrt(b)-Math.sqrt(a)):null;}},
+{id:"sqrt",label:"√x　導數奇異 [0,1]",a:0,b:1,note:"函數有限但導數在 0 爆炸，收斂比平滑函數慢。精確值 2/3。",f:function(x){return Math.sqrt(x);},exact:function(a,b){return (a>=0&&b>=0)?(2/3)*(Math.pow(b,1.5)-Math.pow(a,1.5)):null;}},
+{id:"log",label:"ln x　端點奇異 [0,1]",a:0,b:1,note:"ln x 在 0 → −∞，但積分有限：−1。",f:function(x){return Math.log(x);},exact:function(a,b){function F(x){return x===0?0:x*Math.log(x)-x;}return (a>=0&&b>0)?F(b)-F(a):null;}},
+{id:"osc",label:"eˣ·sin(30x)　振盪 [0,1]",a:0,b:1,note:"約 4.8 個完整波長。容差太粗時取樣混疊，誤差估計可能被騙。",f:function(x){return Math.exp(x)*Math.sin(30*x);},exact:function(a,b){function F(x){return Math.exp(x)*(Math.sin(30*x)-30*Math.cos(30*x))/901;}return F(b)-F(a);}},
+{id:"osc2",label:"sin(50x)　高頻振盪 [0,1]",a:0,b:1,note:"約 8 個波長，需要足夠子區間逐波解析。",f:function(x){return Math.sin(50*x);},exact:function(a,b){return (Math.cos(50*a)-Math.cos(50*b))/50;}},
+{id:"peak",label:"1/(1+100(x−0.3)²)　尖峰 [0,1]",a:0,b:1,note:"寬度約 0.1 的 Lorentzian 尖峰：細分應集中在 x≈0.3。",f:function(x){return 1/(1+100*Math.pow(x-0.3,2));},exact:function(a,b){return (Math.atan(10*(b-0.3))-Math.atan(10*(a-0.3)))/10;}},
+{id:"runge",label:"1/(1+25x²)　Runge 函數 [−1,1]",a:-1,b:1,note:"複平面近處有極點，多項式逼近吃力，自適應切分救場。",f:function(x){return 1/(1+25*x*x);},exact:function(a,b){return (Math.atan(5*b)-Math.atan(5*a))/5;}},
+{id:"kink",label:"|x−0.3|　折點 [0,1]",a:0,b:1,note:"不可微的折點：誤差集中在含 0.3 的區間，切到折點被夾住為止。",f:function(x){return Math.abs(x-0.3);},exact:function(a,b){function F(x){var d=x-0.3;return 0.5*d*Math.abs(d);}return F(b)-F(a);}},
+{id:"poly",label:"x²⁰　高次多項式 [0,1]",a:0,b:1,note:"K15 單一面板即精確（≤23 次）；但誤差估計來自只精確至 13 次的 G7，估計偏保守，自適應仍可能多切幾刀——嵌入式估計的代價。",f:function(x){return Math.pow(x,20);},exact:function(a,b){return (Math.pow(b,21)-Math.pow(a,21))/21;}}
+];
+function presetById(id){for(var i=0;i<PRESETS.length;i++)if(PRESETS[i].id===id)return PRESETS[i];return PRESETS[0];}
+
+/* One G7-K15 panel on [a,b]. Nodes are strictly interior. */
+function gk15(f,a,b){
+  var c=(a+b)/2,h=(b-a)/2,k=0,g=0,evals=0,i,x,fx;
+  for(i=0;i<8;i++){
+    if(XGK[i]===0){fx=f(c);evals++;if(!isFinite(fx))fx=0;k+=WGK[i]*fx;g+=WG[i]*fx;}
+    else{
+      var fp=f(c+h*XGK[i]),fm=f(c-h*XGK[i]);evals+=2;
+      if(!isFinite(fp))fp=0;if(!isFinite(fm))fm=0;
+      k+=WGK[i]*(fp+fm);
+      if(WG[i]!==undefined)g+=WG[i]*(fp+fm);
+    }
+  }
+  k*=h;g*=h;
+  return {value:k,gauss:g,err:Math.abs(k-g),evals:evals};
+}
+
+/* Global adaptive: repeatedly bisect the interval with largest error estimate. */
+function integrate(f,a,b,opts){
+  opts=opts||{};
+  var tol=opts.tol!=null?opts.tol:1e-10;
+  var maxInt=opts.maxIntervals!=null?opts.maxIntervals:200;
+  if(a===b)return{value:0,errEst:0,evals:0,intervals:[],tree:[],converged:true,maxDepth:0};
+  var sign=1;if(b<a){var t=a;a=b;b=t;sign=-1;}
+  var nextId=0,evals=0;
+  function makeNode(lo,hi,depth,parent){
+    var r=gk15(f,lo,hi);evals+=r.evals;
+    return{id:nextId++,a:lo,b:hi,depth:depth,parent:parent,value:r.value,err:r.err,children:null};
+  }
+  var root=makeNode(a,b,0,-1);
+  var leaves=[root],all=[root];
+  function totals(){var v=0,e=0;for(var i=0;i<leaves.length;i++){v+=leaves[i].value;e+=leaves[i].err;}return{value:v,err:e};}
+  var tot=totals();
+  while(leaves.length<maxInt&&tot.err>tol*Math.max(1,Math.abs(tot.value))){
+    /* worst splittable leaf: midpoint must be strictly inside in floating point.
+       (Endpoint singularities legitimately need widths far below 1e-15 near 0.) */
+    var wi=-1;
+    for(var i=0;i<leaves.length;i++){
+      var m0=leaves[i].a+(leaves[i].b-leaves[i].a)/2;
+      if(m0>leaves[i].a&&m0<leaves[i].b&&(wi<0||leaves[i].err>leaves[wi].err))wi=i;
+    }
+    if(wi<0)break;
+    var node=leaves[wi];
+    var mid=node.a+(node.b-node.a)/2;
+    var L=makeNode(node.a,mid,node.depth+1,node.id);
+    var R=makeNode(mid,node.b,node.depth+1,node.id);
+    node.children=[L.id,R.id];all.push(L,R);
+    leaves.splice(wi,1,L,R);
+    tot=totals();
+  }
+  var maxDepth=0;leaves.forEach(function(n){if(n.depth>maxDepth)maxDepth=n.depth;});
+  var sorted=leaves.slice().sort(function(p,q){return p.a-q.a;});
+  return{value:sign*tot.value,errEst:tot.err,evals:evals,intervals:sorted,tree:all,
+    converged:tot.err<=tol*Math.max(1,Math.abs(tot.value)),maxDepth:maxDepth,tol:tol};
+}
+
+/* Composite Simpson with n subintervals (n forced even) for comparison. */
+function simpson(f,a,b,n){
+  if(n%2)n++;var h=(b-a)/n,s=f(a)+f(b),evals=2;
+  if(!isFinite(s))s=0;
+  for(var i=1;i<n;i++){var fx=f(a+i*h);evals++;if(!isFinite(fx))fx=0;s+=(i%2?4:2)*fx;}
+  return{value:s*h/3,evals:evals,n:n};
+}
+
+var $=function(id){return document.getElementById(id);};
+var state={last:null,preset:PRESETS[0]};
+
+function fmt(x){
+  if(x==null||!isFinite(x))return"—";
+  if(x!==0&&Math.abs(x)<1e-4)return x.toExponential(3);
+  return Number(x.toPrecision(12)).toString();
+}
+function draw(f,a,b,res){
+  var cv=$("plot");if(!cv||!cv.getContext)return;
+  var ctx=cv.getContext("2d");if(!ctx)return;
+  var W=cv.width,H=cv.height,plotH=H-70,pad=34;
+  ctx.clearRect(0,0,W,H);
+  /* sample f, clip outliers for display */
+  var N=400,ys=[],ymin=Infinity,ymax=-Infinity,i,x,y;
+  for(i=0;i<=N;i++){x=a+(b-a)*i/N;y=f(x);ys.push(y);if(isFinite(y)){if(y<ymin)ymin=y;if(y>ymax)ymax=y;}}
+  if(!isFinite(ymin)){ymin=-1;ymax=1;}
+  var sortedYs=ys.filter(isFinite).slice().sort(function(p,q){return p-q;});
+  var cap=sortedYs[Math.min(sortedYs.length-1,Math.floor(sortedYs.length*0.995))];
+  var floor=sortedYs[Math.max(0,Math.floor(sortedYs.length*0.005))];
+  if(cap>floor){ymax=Math.min(ymax,cap+(cap-floor)*0.15);ymin=Math.max(ymin,floor-(cap-floor)*0.15);}
+  if(ymax===ymin){ymax+=1;ymin-=1;}
+  function X(v){return pad+(W-2*pad)*(v-a)/(b-a);}
+  function Y(v){return 12+(plotH-24)*(1-(v-ymin)/(ymax-ymin));}
+  ctx.strokeStyle="#2b3a5f";ctx.lineWidth=1;
+  if(ymin<0&&ymax>0){ctx.beginPath();ctx.moveTo(pad,Y(0));ctx.lineTo(W-pad,Y(0));ctx.stroke();}
+  ctx.strokeStyle="#4fd1c5";ctx.lineWidth=2;ctx.beginPath();var pen=false;
+  for(i=0;i<=N;i++){x=a+(b-a)*i/N;y=ys[i];
+    if(!isFinite(y)){pen=false;continue;}
+    y=Math.max(ymin,Math.min(ymax,y));
+    if(!pen){ctx.moveTo(X(x),Y(y));pen=true;}else ctx.lineTo(X(x),Y(y));}
+  ctx.stroke();
+  ctx.fillStyle="#9fb0d0";ctx.font="12px system-ui";
+  ctx.fillText("f(x)  x∈["+fmt(a)+", "+fmt(b)+"]",pad,plotH+2);
+  /* subdivision strip */
+  if(res&&res.intervals.length){
+    var errs=res.intervals.map(function(n){return Math.log10(n.err+1e-300);});
+    var emin=Math.min.apply(null,errs),emax=Math.max.apply(null,errs);
+    res.intervals.forEach(function(n){
+      var t=emax>emin?(Math.log10(n.err+1e-300)-emin)/(emax-emin):0;
+      ctx.fillStyle="hsl("+Math.round(160-160*t)+",85%,"+(38+22*t)+"%)";
+      var x0=X(n.a),x1=Math.max(X(n.b),x0+1);
+      ctx.fillRect(x0,plotH+14,x1-x0,26);
+    });
+    ctx.fillStyle="#9fb0d0";ctx.fillText("子區間（紅＝局部誤差估計大）",pad,H-8);
+  }
+}
+function renderTree(res){
+  var byId={};res.tree.forEach(function(n){byId[n.id]=n;});
+  var lines=[],count=0;
+  function walk(id){
+    if(count>=120)return;count++;
+    var n=byId[id],indent="";
+    for(var i=0;i<n.depth;i++)indent+="│  ";
+    lines.push(indent+(n.children?"├─ ":"└─ ")+"["+fmt(n.a)+", "+fmt(n.b)+"] I≈"+fmt(n.value)+" err≈"+n.err.toExponential(1));
+    if(n.children){walk(n.children[0]);walk(n.children[1]);}
+  }
+  walk(0);
+  if(res.tree.length>120)lines.push("…（共 "+res.tree.length+" 個節點，僅節錄前 120 個）");
+  $("tree").textContent=lines.join("\n");
+}
+function run(){
+  var p=presetById($("preset").value);state.preset=p;
+  var a=parseFloat($("a").value),b=parseFloat($("b").value);
+  var tol=parseFloat($("tol").value),maxInt=parseInt($("maxInt").value,10);
+  if(!isFinite(a)||!isFinite(b)||a===b){$("verdict").innerHTML='<span class="bad">請輸入有效且不相等的上下限。</span>';return null;}
+  var res=integrate(p.f,a,b,{tol:tol,maxIntervals:maxInt});
+  state.last=res;
+  var exact=null;try{exact=p.exact(a,b);}catch(e){exact=null;}
+  var trueErr=(exact!=null&&isFinite(exact))?Math.abs(res.value-exact):null;
+  /* Simpson with a comparable evaluation budget (endpoints may be singular -> guarded) */
+  var simpN=Math.max(2,Math.min(20000,res.evals-1));
+  var simp=simpson(p.f,a,b,simpN);
+  var simpErr=(exact!=null&&isFinite(exact))?Math.abs(simp.value-exact):null;
+  $("result").textContent=fmt(res.value);
+  $("errEst").textContent=res.errEst.toExponential(3);
+  $("exact").textContent=exact!=null?fmt(exact):"未知";
+  $("trueErr").textContent=trueErr!=null?trueErr.toExponential(3):"—";
+  $("status").innerHTML=res.converged?'<span class="ok">已達容差</span>':'<span class="bad">預算用完未達容差</span>';
+  $("nInt").textContent=res.intervals.length;
+  $("nEval").textContent=res.evals;
+  $("depth").textContent=res.maxDepth;
+  $("simpErr").textContent=simpErr!=null?simpErr.toExponential(2)+"（n="+simp.n+"）":"—";
+  var v="";
+  if(trueErr!=null&&res.errEst>0){
+    var ratio=trueErr/res.errEst;
+    v=ratio<=3?"誤差估計與真誤差同量級（比值 "+ratio.toFixed(2)+"），估計可信。"
+      :"⚠️ 真誤差是估計的 "+ratio.toExponential(1)+" 倍——估計被騙了（取樣混疊或藏尖峰），請調嚴容差。";
+  }else if(!res.converged)v="子區間預算用完仍未達容差：調高上限或放寬 tol。";
+  else v="已達容差（依誤差估計）。";
+  $("verdict").textContent=v;
+  var top=res.intervals.slice().sort(function(p2,q){return q.err-p2.err;}).slice(0,8);
+  $("topBody").innerHTML=top.map(function(n){
+    return "<tr><td>["+fmt(n.a)+", "+fmt(n.b)+"]</td><td>"+(n.b-n.a).toExponential(2)+"</td><td>"+fmt(n.value)+"</td><td>"+n.err.toExponential(2)+"</td></tr>";
+  }).join("");
+  renderTree(res);
+  draw(p.f,Math.min(a,b),Math.max(a,b),res);
+  return res;
+}
+function syncPreset(){
+  var p=presetById($("preset").value);
+  $("a").value=p.a;$("b").value=p.b;$("presetNote").textContent=p.note;
+}
+function init(){
+  var sel=$("preset");
+  PRESETS.forEach(function(p){var o=document.createElement("option");o.value=p.id;o.textContent=p.label;sel.appendChild(o);});
+  sel.value="invsqrt";syncPreset();
+  sel.addEventListener("change",function(){syncPreset();run();});
+  $("run").addEventListener("click",run);
+  $("demoSing").addEventListener("click",function(){sel.value="invsqrt";syncPreset();$("tol").value="1e-10";run();});
+  $("maxInt").addEventListener("input",function(){$("maxIntVal").textContent=$("maxInt").value;});
+  ["a","b","tol"].forEach(function(id){$(id).addEventListener("change",run);});
+  run();
+}
+window.__app={integrate:integrate,gk15:gk15,simpson:simpson,presets:PRESETS,presetById:presetById,run:run,state:state,XGK:XGK,WGK:WGK,WG:WG};
+init(); /* script is at end of body: DOM above is parsed */
+</script>
+</body>
+</html>
